@@ -163,16 +163,32 @@ def _now_iso() -> str:
 
 
 def _select_pending(conn, model_alias, playlist_names, all_library, limit):
+    # A track is pending if it has no classification for this (version, model),
+    # OR it was previously classified WITHOUT features but now has them — those
+    # get re-classified so the recovered features can ground the judgment.
+    # (_store uses INSERT OR REPLACE on the same key, so the row is overwritten.)
     base = """
         SELECT DISTINCT t.id, t.name, t.album_name
         FROM tracks t
         WHERE t.is_local = 0
-          AND t.id NOT IN (
-              SELECT track_id FROM classifications
-              WHERE classifier_version = ? AND model = ?
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM classifications c
+                  WHERE c.track_id = t.id
+                    AND c.classifier_version = ? AND c.model = ?
+              )
+              OR EXISTS (
+                  SELECT 1 FROM classifications c
+                  WHERE c.track_id = t.id
+                    AND c.classifier_version = ? AND c.model = ?
+                    AND c.had_features = 0
+                    AND EXISTS (
+                        SELECT 1 FROM audio_features af WHERE af.track_id = t.id
+                    )
+              )
           )
     """
-    params = [CLASSIFIER_VERSION, model_alias]
+    params = [CLASSIFIER_VERSION, model_alias, CLASSIFIER_VERSION, model_alias]
     if playlist_names:
         ph = ",".join("?" * len(playlist_names))
         base += f"""

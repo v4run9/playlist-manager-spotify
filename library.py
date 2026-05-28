@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS playlists (
     collaborative   INTEGER,
     snapshot_id     TEXT,
     track_count     INTEGER,
+    accessible      INTEGER DEFAULT 1,
     synced_at       TEXT
 );
 
@@ -61,9 +62,18 @@ CREATE INDEX IF NOT EXISTS idx_track_artists_artist ON track_artists(artist_id);
 """
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Apply additive schema changes to pre-existing databases."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(playlists)")}
+    if "accessible" not in cols:
+        conn.execute("ALTER TABLE playlists ADD COLUMN accessible INTEGER DEFAULT 1")
+        conn.commit()
+
+
 def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
 
 
@@ -100,8 +110,8 @@ def _upsert_playlist(conn: sqlite3.Connection, pl: dict) -> None:
         """
         INSERT INTO playlists
             (id, name, owner_id, owner_name, description, public, collaborative,
-             snapshot_id, track_count, synced_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             snapshot_id, track_count, accessible, synced_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT(id) DO UPDATE SET
             name=excluded.name,
             owner_id=excluded.owner_id,
@@ -111,6 +121,7 @@ def _upsert_playlist(conn: sqlite3.Connection, pl: dict) -> None:
             collaborative=excluded.collaborative,
             snapshot_id=excluded.snapshot_id,
             track_count=excluded.track_count,
+            accessible=1,
             synced_at=excluded.synced_at
         """,
         (
@@ -223,6 +234,7 @@ def sync(sp: spotipy.Spotify) -> dict:
                 410: "gone",
             }.get(e.http_status, f"HTTP {e.http_status}")
             print(f"    -> {reason}; skipping")
+            conn.execute("UPDATE playlists SET accessible = 0 WHERE id = ?", (pid,))
             stats["forbidden_playlists"] += 1
         stats["playlists"] += 1
         conn.commit()
