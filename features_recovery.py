@@ -7,8 +7,8 @@ from datetime import datetime, timezone
 
 import requests
 
-from features import FEATURE_FIELDS, PACING_SECONDS, _now_iso
-from library import connect
+from db import connect, now_iso
+from features import FEATURE_FIELDS, PACING_SECONDS
 
 RECCO_BASE = "https://api.reccobeats.com/v1"
 HEADERS = {"Accept": "application/json"}
@@ -133,7 +133,7 @@ def _store_features(conn: sqlite3.Connection, user_tid: str, features: dict, rec
         f"""INSERT OR REPLACE INTO audio_features
             (track_id, {', '.join(FEATURE_FIELDS)}, recco_href, fetched_at)
             VALUES (?, {', '.join('?' * len(FEATURE_FIELDS))}, ?, ?)""",
-        (user_tid, *values, recco_href, _now_iso()),
+        (user_tid, *values, recco_href, now_iso()),
     )
     conn.execute("DELETE FROM features_failed WHERE track_id = ?", (user_tid,))
 

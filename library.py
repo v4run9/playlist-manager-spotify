@@ -2,83 +2,12 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Iterable
 
 import spotipy
 from spotipy.exceptions import SpotifyException
 
-DB_PATH = Path(__file__).parent / "library.db"
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS playlists (
-    id              TEXT PRIMARY KEY,
-    name            TEXT,
-    owner_id        TEXT,
-    owner_name      TEXT,
-    description     TEXT,
-    public          INTEGER,
-    collaborative   INTEGER,
-    snapshot_id     TEXT,
-    track_count     INTEGER,
-    accessible      INTEGER DEFAULT 1,
-    synced_at       TEXT
-);
-
-CREATE TABLE IF NOT EXISTS tracks (
-    id              TEXT PRIMARY KEY,
-    name            TEXT,
-    album_id        TEXT,
-    album_name      TEXT,
-    duration_ms     INTEGER,
-    explicit        INTEGER,
-    popularity      INTEGER,
-    is_local        INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS artists (
-    id              TEXT PRIMARY KEY,
-    name            TEXT
-);
-
-CREATE TABLE IF NOT EXISTS track_artists (
-    track_id        TEXT,
-    artist_id       TEXT,
-    position        INTEGER,
-    PRIMARY KEY (track_id, artist_id)
-);
-
-CREATE TABLE IF NOT EXISTS playlist_tracks (
-    playlist_id     TEXT,
-    track_id        TEXT,
-    position        INTEGER,
-    added_at        TEXT,
-    PRIMARY KEY (playlist_id, position)
-);
-
-CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
-CREATE INDEX IF NOT EXISTS idx_track_artists_artist ON track_artists(artist_id);
-"""
-
-
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Apply additive schema changes to pre-existing databases."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(playlists)")}
-    if "accessible" not in cols:
-        conn.execute("ALTER TABLE playlists ADD COLUMN accessible INTEGER DEFAULT 1")
-        conn.commit()
-
-
-def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
-    conn.executescript(SCHEMA)
-    _migrate(conn)
-    return conn
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+from db import connect, now_iso
 
 
 def _iter_user_playlists(sp: spotipy.Spotify) -> Iterable[dict]:
@@ -134,7 +63,7 @@ def _upsert_playlist(conn: sqlite3.Connection, pl: dict) -> None:
             int(bool(pl.get("collaborative"))),
             pl.get("snapshot_id"),
             items_meta.get("total", 0),
-            _now_iso(),
+            now_iso(),
         ),
     )
 

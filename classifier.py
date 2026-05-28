@@ -4,12 +4,11 @@ import json
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
 
 import anthropic
 from dotenv import load_dotenv
 
-from library import connect
+from db import connect, now_iso, playlist_scope_clause
 
 load_dotenv()
 
@@ -158,10 +157,6 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def _select_pending(conn, model_alias, playlist_names, all_library, limit):
     # A track is pending if it has no classification for this (version, model),
     # OR it was previously classified WITHOUT features but now has them — those
@@ -190,15 +185,9 @@ def _select_pending(conn, model_alias, playlist_names, all_library, limit):
     """
     params = [CLASSIFIER_VERSION, model_alias, CLASSIFIER_VERSION, model_alias]
     if playlist_names:
-        ph = ",".join("?" * len(playlist_names))
-        base += f"""
-          AND t.id IN (
-              SELECT pt.track_id FROM playlist_tracks pt
-              JOIN playlists p ON p.id = pt.playlist_id
-              WHERE LOWER(p.name) IN ({ph})
-          )
-        """
-        params.extend(n.lower() for n in playlist_names)
+        clause, scope_params = playlist_scope_clause(playlist_names)
+        base += clause
+        params.extend(scope_params)
     elif not all_library:
         raise ValueError("must specify scope")
     base += " ORDER BY t.id"
@@ -290,7 +279,7 @@ def _store(conn, track_id, model_alias, data, had_features):
         json.dumps(data["texture"]), data["vocal_style"], data["attention_demand"],
         data["danceability_class"], data["primary_genre"], json.dumps(data["sub_genres"]),
         data["vibe_summary"], data["lyrical_theme"], data["standout_notes"],
-        data["classifier_confidence"], int(had_features), _now_iso(),
+        data["classifier_confidence"], int(had_features), now_iso(),
     ))
 
 

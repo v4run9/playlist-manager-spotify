@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections import Counter
 
-from library import connect
+from db import connect
 
 
 def _fmt_list(raw: str | None, limit: int | None = None) -> str:

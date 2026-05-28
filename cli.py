@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import sys
 
 import classifier
@@ -12,8 +13,41 @@ from spotify_client import get_client
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
+PILOT_FILE = "pilot_playlists.txt"
 
-def cmd_playlists() -> None:
+
+def _print_stats(header: str, stats: dict) -> None:
+    print()
+    print(header)
+    for k, v in stats.items():
+        print(f"  {k}: {v}")
+
+
+def _add_scope_args(p: argparse.ArgumentParser) -> None:
+    """Add the mutually-exclusive scope selector shared by bulk commands."""
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--pilot", action="store_true",
+                   help=f"use the playlists listed in {PILOT_FILE}")
+    g.add_argument("--playlist", metavar="NAME", help="a single playlist by name")
+    g.add_argument("--playlists", metavar="A,B,C", help="comma-separated playlist names")
+    g.add_argument("--all", dest="all_library", action="store_true",
+                   help="every track in the library")
+    p.add_argument("--limit", type=int, help="cap the number of tracks processed")
+
+
+def _resolve_scope(args: argparse.Namespace) -> tuple[list[str] | None, bool]:
+    """Turn parsed scope flags into (playlist_names, all_library)."""
+    if args.pilot:
+        with open(PILOT_FILE, encoding="utf-8") as f:
+            return [ln.strip() for ln in f if ln.strip()], False
+    if args.playlist:
+        return [args.playlist], False
+    if args.playlists:
+        return [p.strip() for p in args.playlists.split(",") if p.strip()], False
+    return None, True  # --all (group is required, so one branch always matches)
+
+
+def cmd_playlists(args: argparse.Namespace) -> None:
     sp = get_client()
     me = sp.current_user()
     print(f"Logged in as: {me['display_name']} ({me['id']})")
@@ -44,180 +78,75 @@ def cmd_playlists() -> None:
     print(msg)
 
 
-def cmd_sync() -> None:
-    sp = get_client()
-    stats = library.sync(sp)
-    print()
-    print("Sync complete:")
-    for k, v in stats.items():
-        print(f"  {k}: {v}")
+def cmd_sync(args: argparse.Namespace) -> None:
+    stats = library.sync(get_client())
+    _print_stats("Sync complete:", stats)
 
 
-PILOT_FILE = "pilot_playlists.txt"
+def cmd_features_sync(args: argparse.Namespace) -> None:
+    names, all_library = _resolve_scope(args)
+    stats = features.sync(limit=args.limit, playlist_names=names, all_library=all_library)
+    _print_stats("Features sync complete:", stats)
 
 
-def _parse_scope_args(args: list[str]) -> tuple[list[str] | None, bool, int | None]:
-    playlists: list[str] | None = None
-    all_library = False
-    limit: int | None = None
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--pilot":
-            with open(PILOT_FILE, encoding="utf-8") as f:
-                playlists = [ln.strip() for ln in f if ln.strip()]
-            i += 1
-        elif a == "--playlists" and i + 1 < len(args):
-            playlists = [p.strip() for p in args[i + 1].split(",") if p.strip()]
-            i += 2
-        elif a == "--playlist" and i + 1 < len(args):
-            playlists = [args[i + 1]]
-            i += 2
-        elif a == "--all":
-            all_library = True
-            i += 1
-        elif a == "--limit" and i + 1 < len(args):
-            limit = int(args[i + 1])
-            i += 2
-        else:
-            print(f"unknown arg: {a}")
-            sys.exit(1)
-    if not playlists and not all_library:
-        print("error: must specify scope. Use --pilot, --playlist NAME, --playlists 'a,b,c', or --all")
-        sys.exit(2)
-    return playlists, all_library, limit
+def cmd_features_recover(args: argparse.Namespace) -> None:
+    # --all-failed leaves args.artist None, which recover() treats as "all artists".
+    stats = features_recovery.recover(artist_name=args.artist, dry_run=args.dry_run)
+    _print_stats("Recovery complete:", stats)
 
 
-def cmd_features_sync() -> None:
-    playlists, all_library, limit = _parse_scope_args(sys.argv[2:])
-    stats = features.sync(limit=limit, playlist_names=playlists, all_library=all_library)
-    print()
-    print("Features sync complete:")
-    for k, v in stats.items():
-        print(f"  {k}: {v}")
-
-
-def cmd_features_recover() -> None:
-    artist = None
-    dry_run = False
-    all_failed = False
-    args = sys.argv[2:]
-    i = 0
-    while i < len(args):
-        if args[i] == "--artist" and i + 1 < len(args):
-            artist = args[i + 1]
-            i += 2
-        elif args[i] == "--dry-run":
-            dry_run = True
-            i += 1
-        elif args[i] == "--all-failed":
-            all_failed = True
-            i += 1
-        else:
-            print(f"unknown arg: {args[i]}")
-            sys.exit(1)
-    if not artist and not all_failed:
-        print("error: must specify --artist NAME or --all-failed")
-        sys.exit(2)
-    stats = features_recovery.recover(artist_name=artist, dry_run=dry_run)
-    print()
-    print("Recovery complete:")
-    for k, v in stats.items():
-        print(f"  {k}: {v}")
-
-
-def cmd_classify() -> None:
-    playlists = None
-    all_library = False
-    limit = None
-    model = "opus"
-    effort = "high"
-    concurrency = 5
-    args = sys.argv[2:]
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--pilot":
-            with open(PILOT_FILE, encoding="utf-8") as f:
-                playlists = [ln.strip() for ln in f if ln.strip()]
-            i += 1
-        elif a == "--playlists" and i + 1 < len(args):
-            playlists = [p.strip() for p in args[i + 1].split(",") if p.strip()]
-            i += 2
-        elif a == "--playlist" and i + 1 < len(args):
-            playlists = [args[i + 1]]
-            i += 2
-        elif a == "--all":
-            all_library = True
-            i += 1
-        elif a == "--model" and i + 1 < len(args):
-            model = args[i + 1]
-            i += 2
-        elif a == "--effort" and i + 1 < len(args):
-            effort = args[i + 1]
-            i += 2
-        elif a == "--limit" and i + 1 < len(args):
-            limit = int(args[i + 1])
-            i += 2
-        elif a == "--concurrency" and i + 1 < len(args):
-            concurrency = int(args[i + 1])
-            i += 2
-        else:
-            print(f"unknown arg: {a}")
-            sys.exit(1)
-    if model not in classifier.MODEL_IDS:
-        print(f"error: --model must be one of {list(classifier.MODEL_IDS)}")
-        sys.exit(2)
-    if not playlists and not all_library:
-        print("error: must specify scope (--pilot, --playlist, --playlists, or --all)")
-        sys.exit(2)
+def cmd_classify(args: argparse.Namespace) -> None:
+    names, all_library = _resolve_scope(args)
     stats = classifier.classify(
-        model_alias=model, effort=effort, playlist_names=playlists,
-        all_library=all_library, limit=limit, concurrency=concurrency,
+        model_alias=args.model, effort=args.effort, playlist_names=names,
+        all_library=all_library, limit=args.limit, concurrency=args.concurrency,
     )
-    print()
-    print("Classification complete:")
-    for k, v in stats.items():
-        print(f"  {k}: {v}")
+    _print_stats("Classification complete:", stats)
 
 
-def cmd_show() -> None:
-    args = sys.argv[2:]
-    model = "opus"
-    name_parts = []
-    i = 0
-    while i < len(args):
-        if args[i] == "--model" and i + 1 < len(args):
-            model = args[i + 1]
-            i += 2
-        else:
-            name_parts.append(args[i])
-            i += 1
-    if not name_parts:
-        print('usage: py cli.py show "<playlist name>" [--model opus|sonnet|haiku]')
-        sys.exit(2)
-    views.show_playlist(" ".join(name_parts), model=model)
+def cmd_show(args: argparse.Namespace) -> None:
+    views.show_playlist(" ".join(args.name), model=args.model)
 
 
-COMMANDS = {
-    "playlists": cmd_playlists,
-    "sync": cmd_sync,
-    "features-sync": cmd_features_sync,
-    "features-recover": cmd_features_recover,
-    "classify": cmd_classify,
-    "show": cmd_show,
-}
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="py cli.py")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("playlists", help="list Spotify playlists (live)").set_defaults(
+        func=cmd_playlists)
+    sub.add_parser("sync", help="sync library into SQLite").set_defaults(func=cmd_sync)
+
+    fs = sub.add_parser("features-sync", help="fetch ReccoBeats audio features")
+    _add_scope_args(fs)
+    fs.set_defaults(func=cmd_features_sync)
+
+    fr = sub.add_parser("features-recover", help="recover missed features via artist search")
+    g = fr.add_mutually_exclusive_group(required=True)
+    g.add_argument("--artist", metavar="NAME", help="recover a single artist's misses")
+    g.add_argument("--all-failed", dest="all_failed", action="store_true",
+                   help="recover every artist with misses")
+    fr.add_argument("--dry-run", dest="dry_run", action="store_true",
+                    help="report matches without writing or fetching")
+    fr.set_defaults(func=cmd_features_recover)
+
+    cl = sub.add_parser("classify", help="classify tracks with Claude")
+    _add_scope_args(cl)
+    cl.add_argument("--model", choices=list(classifier.MODEL_IDS), default="opus")
+    cl.add_argument("--effort", default="high")
+    cl.add_argument("--concurrency", type=int, default=5)
+    cl.set_defaults(func=cmd_classify)
+
+    sh = sub.add_parser("show", help="review a playlist's classifications")
+    sh.add_argument("name", nargs="+", help="playlist name (may contain spaces)")
+    sh.add_argument("--model", default="opus")
+    sh.set_defaults(func=cmd_show)
+
+    return parser
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-        print("Usage: py cli.py <command>")
-        print()
-        print("Commands:")
-        for name in COMMANDS:
-            print(f"  {name}")
-        sys.exit(1)
-    COMMANDS[sys.argv[1]]()
+    args = build_parser().parse_args()
+    args.func(args)
 
 
 if __name__ == "__main__":

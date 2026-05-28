@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import datetime, timezone
 from urllib.parse import quote
 
 import requests
 
-from library import connect
+from db import connect, now_iso, playlist_scope_clause
 
 RECCOBEATS_URL = "https://api.reccobeats.com/v1/audio-features"
 BATCH_SIZE = 40
@@ -52,10 +51,6 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(FEATURES_SCHEMA)
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def _select_pending(
     conn: sqlite3.Connection,
     limit: int | None,
@@ -71,15 +66,9 @@ def _select_pending(
     """
     params: list = []
     if playlist_names:
-        placeholders = ",".join("?" * len(playlist_names))
-        base += f"""
-          AND t.id IN (
-              SELECT pt.track_id FROM playlist_tracks pt
-              JOIN playlists p ON p.id = pt.playlist_id
-              WHERE LOWER(p.name) IN ({placeholders})
-          )
-        """
-        params.extend(n.lower() for n in playlist_names)
+        clause, scope_params = playlist_scope_clause(playlist_names)
+        base += clause
+        params.extend(scope_params)
     elif not all_library:
         raise ValueError("must specify scope: playlist_names or all_library=True")
     base += " ORDER BY t.id"
@@ -162,7 +151,7 @@ def sync(
                 f"""INSERT OR REPLACE INTO audio_features
                     (track_id, {', '.join(FEATURE_FIELDS)}, recco_href, fetched_at)
                     VALUES (?, {', '.join('?' * len(FEATURE_FIELDS))}, ?, ?)""",
-                (sid, *values, item.get("href"), _now_iso()),
+                (sid, *values, item.get("href"), now_iso()),
             )
             fetched += 1
 
@@ -171,7 +160,7 @@ def sync(
                 conn.execute(
                     """INSERT OR REPLACE INTO features_failed
                        (track_id, reason, attempted_at) VALUES (?, ?, ?)""",
-                    (tid, "not returned by ReccoBeats (likely no coverage)", _now_iso()),
+                    (tid, "not returned by ReccoBeats (likely no coverage)", now_iso()),
                 )
                 missing += 1
 
