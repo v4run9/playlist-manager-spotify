@@ -7,6 +7,7 @@ import classifier
 import features
 import features_recovery
 import library
+import vibe
 import views
 from spotify_client import get_client
 
@@ -108,6 +109,10 @@ def cmd_show(args: argparse.Namespace) -> None:
     views.show_playlist(" ".join(args.name), model=args.model)
 
 
+def cmd_vibe_vet(args: argparse.Namespace) -> None:
+    vibe.vet_playlist(" ".join(args.name), model=args.model, effort=args.effort)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="py cli.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -140,6 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("name", nargs="+", help="playlist name (may contain spaces)")
     sh.add_argument("--model", default="opus")
     sh.set_defaults(func=cmd_show)
+
+    vv = sub.add_parser("vibe-vet", help="flag tracks that don't fit a playlist's vibe")
+    vv.add_argument("name", nargs="+", help="playlist name (may contain spaces)")
+    vv.add_argument("--model", choices=list(classifier.MODEL_IDS), default="opus")
+    vv.add_argument("--effort", default="high")
+    vv.set_defaults(func=cmd_vibe_vet)
 
     return parser
 
